@@ -1,5 +1,6 @@
-use std::ptr::NonNull;
+use std::{mem::transmute, ptr::NonNull};
 
+use pelite::pe64::Pe;
 use windows::Win32::Foundation::FILETIME;
 
 use crate::{
@@ -9,7 +10,9 @@ use crate::{
     dlkr::{DLAllocator, DLPlainLightMutex},
     dltx::{DLInplaceStr, DLUTF16StringKind},
     fd4::FD4Time,
+    rva,
 };
+use shared::program::Program;
 use shared::{F32Vector3, IsEmpty, MaybeEmpty, OwnedPtr};
 
 use super::{BlockId, CSEzTask, CSEzUpdateTask, P2PEntityHandle};
@@ -201,6 +204,118 @@ pub struct CSSessionManager {
     unk34c: i32,
     unk350: f32,
     unk354: u32,
+}
+
+/// The settings blob the create-session initiation path reads through its fourth argument.
+/// Layout charted from the natural (summon-sign) create flow on WW 2.6.2.0, which passes
+/// `{ 0, 2 }`; the blob is consumed synchronously, so a stack local outlives the call.
+#[repr(C)]
+pub struct CSSessionCreateSettings {
+    pub unk0: u16,
+    unk2: u16,
+    pub unk4: u32,
+}
+
+/// Byte-range descriptor the join-session initiation reads: the host's join payload as a
+/// `[begin, end)` range. The callee derives the length from the two pointers itself.
+#[repr(C)]
+pub struct CSSessionJoinBlobDesc {
+    pub begin: *const u8,
+    pub end: *const u8,
+}
+
+impl CSSessionManager {
+    /// Requests an orderly leave of the current session.
+    ///
+    /// This is the primitive every game-driven disconnect converges on: it transitions
+    /// [Self::lobby_state] to [LobbyState::OnLeaveSession] when the FSM allows it, does
+    /// nothing in states that cannot leave ([LobbyState::None], [LobbyState::FailedToCreateSession]
+    /// and [LobbyState::FailedToJoinSesion]), and defers the leave when called mid-handshake
+    /// (create or join still in flight), leaving a request byte for the session update task
+    /// to consume.
+    ///
+    /// Charted by locating the writers of `lobby_state = OnLeaveSession` on WW 2.6.2.0.
+    pub fn leave_session(&mut self) {
+        let va = Program::current()
+            .rva_to_va(rva::get().cs_session_manager_leave_session)
+            .unwrap();
+
+        let call = unsafe { transmute::<u64, extern "C" fn(&mut Self)>(va) };
+        call(self);
+    }
+
+    /// Runs the Host transition: the sole writer of `lobby_state = Host`, which also
+    /// stores `protocol_state = Ingame` and performs host-side session setup.
+    ///
+    /// Normally invoked by the session update task once create-session setup completes;
+    /// calling it before that setup has finished puts the FSM in a state the game did
+    /// not build.
+    pub fn host_transition(&mut self) {
+        let va = Program::current()
+            .rva_to_va(rva::get().cs_session_manager_host_transition)
+            .unwrap();
+
+        let call = unsafe { transmute::<u64, extern "C" fn(&mut Self)>(va) };
+        call(self);
+    }
+
+    /// Fires the create-session initiation (the entry the summon-sign flow uses).
+    /// Transitions the lobby FSM to [LobbyState::TryToCreateSession] and returns false
+    /// (after setting [LobbyState::FailedToCreateSession]) on a synchronous reject.
+    ///
+    /// The natural flow passes `mode = 4` and a `{ 0, 2 }` settings blob; `flag` is a
+    /// sign-derived byte in the summon path.
+    ///
+    /// # Safety
+    /// `settings` must point to a valid [CSSessionCreateSettings]; the callee reads it
+    /// during the call.
+    pub unsafe fn create_session(
+        &mut self,
+        flag: u8,
+        mode: u32,
+        settings: *const CSSessionCreateSettings,
+    ) -> bool {
+        let va = Program::current()
+            .rva_to_va(rva::get().cs_session_manager_create_session)
+            .unwrap();
+
+        // Returns its result in al; transmute to u8 (a non-canonical al is UB as bool) and
+        // narrow at the boundary.
+        let call = unsafe {
+            transmute::<u64, extern "C" fn(&mut Self, u8, u32, *const CSSessionCreateSettings) -> u8>(
+                va,
+            )
+        };
+        call(self, flag, mode, settings) != 0
+    }
+
+    /// Fires the join-session initiation, handing the game a host join payload.
+    /// Transitions the lobby FSM to [LobbyState::TryToJoinSession] and returns false
+    /// (after setting [LobbyState::FailedToJoinSesion]) on a synchronous reject.
+    ///
+    /// # Safety
+    /// `blob` must point to a valid [CSSessionJoinBlobDesc] whose range stays alive for
+    /// the duration of the call; the callee deserializes the payload from it.
+    pub unsafe fn join_session(
+        &mut self,
+        flag: u8,
+        blob: *const CSSessionJoinBlobDesc,
+        unk4: u32,
+        unk5: usize,
+    ) -> bool {
+        let va = Program::current()
+            .rva_to_va(rva::get().cs_session_manager_join_session)
+            .unwrap();
+
+        // Result in al; transmute to u8 (a non-canonical al is UB as bool), narrow at the boundary.
+        let call = unsafe {
+            transmute::<
+                u64,
+                extern "C" fn(&mut Self, u8, *const CSSessionJoinBlobDesc, u32, usize) -> u8,
+            >(va)
+        };
+        call(self, flag, blob, unk4, unk5) != 0
+    }
 }
 
 #[repr(C)]
