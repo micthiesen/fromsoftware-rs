@@ -84,9 +84,23 @@ pub struct CSSessionManager {
     unk1d: u8,
     unk1e: u8,
     unk1f: u8,
-    unk20: u32,
+    /// Deferred-leave request. Latched non-zero when a session leave arrives while the
+    /// lobby FSM is mid-handshake ([LobbyState::TryToCreateSession] or
+    /// [LobbyState::TryToJoinSession], which cannot transition to
+    /// [LobbyState::OnLeaveSession] directly), then consumed by the session update task,
+    /// which performs the deferred leave and clears this back to 0.
+    ///
+    /// Source: charted from the two lobby_state = OnLeaveSession writers in WW 2.6.2.0
+    /// (the out-of-line leave primitive latches it; the update task's inlined copy of the
+    /// leave body only runs while it is set).
+    pub deferred_leave_requested: u8,
+    unk21: u8,
+    unk22: u8,
+    unk23: u8,
     unk24: u32,
     unk28: u32,
+    /// The leave primitive returns without leaving unless this is 0 (checked right after
+    /// the lobby-state skip mask, before the [LobbyState::OnLeaveSession] transition).
     unk2c: u32,
     unk30: usize,
     map_active_synchronizer: usize,
@@ -95,6 +109,9 @@ pub struct CSSessionManager {
     unk50: NonNull<Self>,
     unk58: u32,
     unk5c: u32,
+    /// The platform (Steam) session-manager implementation. Owns the platform side of the
+    /// session: its per-frame update pumps pending connection handshakes and pops session
+    /// events (member add/remove) that feed the [Self::players] roster.
     manager_impl_steam: usize,
     unk68: bool,
     pub players: DLVector<SessionManagerPlayerEntry>,
