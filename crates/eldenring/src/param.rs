@@ -1,3 +1,29 @@
+//! Param struct definitions (generated from paramdef XMLs) plus hand-written
+//! trait glue for params that share a field layout.
+//!
+//! # How multiplayer enemy scaling resolves (MULTI_PLAY_CORRECTION_PARAM_ST)
+//!
+//! Unlike Dark Souls 3, where MULTI_PLAY_CORRECTION_PARAM_ST held its multipliers
+//! directly, Elden Ring's version is a level of indirection into SpEffects:
+//!
+//! 1. Each NPC selects a correction row through
+//!    [NPC_PARAM_ST::multi_play_correction_param_id] (or -1 for none). There is no
+//!    "boss" flag anywhere in this chain: the boss vs regular-enemy split exists
+//!    only in *which* correction row an NPC points at.
+//! 2. The correction row's [MULTI_PLAY_CORRECTION_PARAM_ST::client1_sp_effect_id],
+//!    `client2_sp_effect_id` and `client3_sp_effect_id` each name a SPEFFECT_PARAM_ST
+//!    row, keyed by the connected cooperating-client count (the paramdef display names
+//!    read "1 cooperating client", "2 clients", "3 clients").
+//! 3. The actual multipliers live in those referenced SPEFFECT_PARAM_ST rows, in the
+//!    ordinary rate fields (`max_hp_rate`, the `*_attack_power_rate` family, posture).
+//!    The correction param itself carries no rates.
+//!
+//! Rune scaling is separate: MULTI_SOUL_BONUS_RATE_PARAM_ST, not this chain.
+//!
+//! Confirmed on WW 2.6.2.0 as the lever: a live rig run's writes land on the resolved
+//! SPEFFECT_PARAM_ST rate rows. The in-world HP/posture effect requires a two-player
+//! session to observe and is not yet confirmed.
+
 use shared::multi_param;
 
 mod generated;
