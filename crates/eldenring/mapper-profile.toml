@@ -355,6 +355,33 @@ pattern = "80 3d $ { ? ' } 00 0f 85 [4] 32 c0 "
 captures = ["", "runtime_heap_allocator"]
 pattern = "e8 [4] 48 8b 05 ${ ' } 48 85 c0 75 0c e8 [4] 48 89 05 [4] 48 89 05 [4]"
 
+# CSSessionManager session-lifecycle entry points, charted from the writers of
+# CSSessionManager::lobby_state on WW 2.6.2.0.
+
+# leave_session: sole out-of-line writer of lobby_state = OnLeaveSession. Anchored on
+# its own `mov dword [rbx+0xc], 7` store past the skip-mask + [rbx+0x2c] guard.
+[[patterns]]
+pattern = "40 53 48 83 ec 20 48 8b 05 ? ? ? ? 48 8b d9 48 85 c0 75 ? 48 8d 0d ? ? ? ? e8 ? ? ? ? 4c 8b c8 4c 8d 05 ? ? ? ? ba b4 00 00 00 48 8d 0d ? ? ? ? e8 ? ? ? ? 48 8b 05 ? ? ? ? 8b 48 0c 83 f9 05 77 ? b8 25 00 00 00 0f a3 c8 72 ? 83 7b 2c 00 75 ? 8b 43 0c 83 f8 01 74 ? 83 f8 04 74 ? 48 8d 4b 60 c7 43 0c 07 00 00 00"
+captures = ["cs_session_manager_leave_session"]
+
+# create-session wrapper: outermost create entry, forwards to the inner and owns the
+# FailedToCreateSession fallback. 0x30 frame, anchored through the inner-call + test al.
+[[patterns]]
+pattern = "88 54 24 10 57 48 83 ec 30 48 c7 44 24 20 fe ff ff ff 48 89 5c 24 40 48 89 74 24 50 48 8b f9 0f b6 54 24 48 e8 ? ? ? ? 0f b6 f0 84 c0 75"
+captures = ["cs_session_manager_create_session"]
+
+# join-session wrapper: join-side counterpart of create. 0x40 frame, anchored through
+# the stack-arg spill + inner-call + movzx from al.
+[[patterns]]
+pattern = "88 54 24 10 57 48 83 ec 40 48 c7 44 24 30 fe ff ff ff 48 89 5c 24 50 48 8b f9 48 8b 44 24 70 48 89 44 24 20 0f b6 54 24 58 e8 ? ? ? ? 0f b6"
+captures = ["cs_session_manager_join_session"]
+
+# host transition: sole writer of lobby_state = Host, also stores protocol_state = Ingame.
+# The back-to-back `mov [rcx+0xc], 3; mov [rcx+0x10], 6` stores make it unique.
+[[patterns]]
+pattern = "40 55 56 57 48 83 ec 30 48 c7 44 24 20 fe ff ff ff 48 89 5c 24 68 48 8b f9 c7 41 0c 03 00 00 00 c7 41 10 06 00 00 00"
+captures = ["cs_session_manager_host_transition"]
+
 [[vmts]]
 class = "CS::CSEzStateTalkEvent"
 vftable = "cs_ez_state_talk_event_vmt"
